@@ -37,12 +37,15 @@ Known limits: other people's comments are not read, and content sent by DM ("com
 
 ## Scheduled runs
 
-`scripts/weekly.py --config <config>` runs capture and then `analyse` without you. It has two modes:
+`scripts/weekly.py --config <config>` runs capture and then `analyse` without you. It has three modes:
 
 - **Daily** (`"daily_total": 10` in the config): captures 10 posts in total per run, filling the listed collections in order from their remaining triage keeps (untriaged collections last). A collection whose keeps cannot be captured passes its share to the next one.
 - **Weekly** (no `daily_total`): captures up to `limit` posts from each listed collection.
+- **Burst** (`"burst": {"size": 15, "break_s": [60, 120], "daily_cap": 60}`): for a backlog. Same order as daily, but captures `size` posts, rests a random 60 to 120 s (on top of the 12 to 25 s between posts), and repeats until `daily_cap` posts are captured or no keeps are left. `analyse` runs once at the end. 60 posts take about 40 minutes. Keep the cap modest: long unbroken runs are what Instagram flags.
 
-Both stop everything if a capture exits with code 4 (Instagram challenge or login page) and append all output to `weekly.log` next to the config. Keep the config private; see the docstring in `scripts/weekly.py` for its fields.
+Add `"whisper_model": "base"` to any config to analyse with a smaller model on machines with little free RAM.
+
+All three stop everything if a capture exits with code 4 (Instagram challenge or login page) and append all output to `weekly.log` next to the config. Keep the config private; see the docstring in `scripts/weekly.py` for its fields.
 
 Create the task once. Use `pythonw.exe` so no console window opens (closing one would kill the run). The task needs you logged in, and the laptop must stay awake: a closed lid or sleep pauses the run until it wakes.
 
