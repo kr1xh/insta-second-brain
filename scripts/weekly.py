@@ -7,6 +7,9 @@ Config (keep it private, outside the repo):
    "ig_py": "<doughrun ig.py>", "collections": ["Cold email", "..."], "limit": 20}
 Add "daily_total": 10 for daily mode: collections are filled in the listed order from their
 remaining triage keeps, untriaged ones last, and "limit" is ignored.
+Add "burst": {"size": 15, "break_s": [60, 120], "daily_cap": 60} for burst mode: the same order, in bursts
+of `size` with a random break between them, until `daily_cap` posts or nothing is left.
+Optional "whisper_model" (for example "base") is passed to analyse.
 
 Stops everything if Instagram shows a challenge or login page (exit code 4 from capture).
 Output is appended to weekly.log next to the config.
@@ -14,9 +17,11 @@ Output is appended to weekly.log next to the config.
 import argparse
 import json
 import os
+import random
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -57,7 +62,10 @@ def capture_cmd(cfg: dict, name: str, limit: int) -> list[str]:
 
 
 def analyse_cmd(cfg: dict) -> list[str]:
-    return [cfg["python"], str(SWEEP), "analyse", "--vault", cfg["vault"], "--ig-py", cfg["ig_py"]]
+    cmd = [cfg["python"], str(SWEEP), "analyse", "--vault", cfg["vault"], "--ig-py", cfg["ig_py"]]
+    if cfg.get("whisper_model"):
+        cmd += ["--whisper-model", cfg["whisper_model"]]
+    return cmd
 
 
 def plan(cfg: dict) -> list[list[str]]:
@@ -73,21 +81,52 @@ def run_daily(cfg: dict, runner, load_state) -> int:
     The budget is charged with what each capture actually added to sweep state, so a folder whose
     remaining keeps can never be captured (deleted, unsaved, always timing out) passes its share on.
     """
-    budget = int(cfg["daily_total"])
+    if capture_budget(cfg, runner, load_state, int(cfg["daily_total"]))[0] == BLOCKED:
+        return BLOCKED
+    return runner(analyse_cmd(cfg))
+
+
+def capture_budget(cfg: dict, runner, load_state, budget: int) -> tuple[int, int]:
+    """Capture up to `budget` posts across the collections in priority order. Returns (exit code, posts added)."""
     order = cfg["collections"]
     first = remaining_keeps(cfg["vault"], order, load_state())
     queue = [n for n in order if first[n]] + [n for n in order if first[n] is None]
+    added = 0
     for name in queue:
-        if budget <= 0:
+        if added >= budget:
             break
         left = remaining_keeps(cfg["vault"], [name], load_state())[name]
         if left == 0:
             continue
-        take = budget if left is None else min(left, budget)
+        take = budget - added if left is None else min(left, budget - added)
         before = len(load_state().get(name, []))
         if runner(capture_cmd(cfg, name, take)) == BLOCKED:
+            return BLOCKED, added
+        added += max(0, len(load_state().get(name, [])) - before)
+    return 0, added
+
+
+def run_burst(cfg: dict, runner, load_state, sleep=time.sleep) -> int:
+    """Burst mode: capture `size` posts, rest a random `break_s` [min, max] seconds, repeat up to `daily_cap`.
+
+    Ends early when a burst adds nothing or no triage keeps are left, and runs analyse once at the end.
+    """
+    b = cfg["burst"]
+    size, cap = int(b["size"]), int(b["daily_cap"])
+    lo, hi = b.get("break_s", [60, 120])
+    done = 0
+    while done < cap:
+        if done:
+            left = remaining_keeps(cfg["vault"], cfg["collections"], load_state()).values()
+            if not any(n is None or n > 0 for n in left):
+                break
+            sleep(random.uniform(lo, hi))
+        code, added = capture_budget(cfg, runner, load_state, min(size, cap - done))
+        if code == BLOCKED:
             return BLOCKED
-        budget -= max(0, len(load_state().get(name, [])) - before)
+        if added == 0:
+            break
+        done += added
     return runner(analyse_cmd(cfg))
 
 
@@ -124,7 +163,12 @@ def main(argv=None) -> int:
     def load_state() -> dict:
         return json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
 
-    code = run_daily(cfg, runner, load_state) if cfg.get("daily_total") else run(cfg, runner)
+    if cfg.get("burst"):
+        code = run_burst(cfg, runner, load_state)
+    elif cfg.get("daily_total"):
+        code = run_daily(cfg, runner, load_state)
+    else:
+        code = run(cfg, runner)
     with log.open("a", encoding="utf-8") as fh:
         fh.write(f"== finished with exit code {code}\n")
     return code
