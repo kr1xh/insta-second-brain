@@ -269,15 +269,20 @@ def render_triage(collection: str, items: list[dict], done: set[str] = frozenset
     return "\n".join(lines) + "\n"
 
 
-def read_picks(table: str) -> set[str]:
-    picks = set()
+def pick_codes(table: str) -> list[str]:
+    """Shortcodes of the keep rows, in table order."""
+    codes = []
     for line in table.splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if len(cells) >= 2 and cells[0].casefold() == "keep":
             m = re.search(r"\[([^\]]+)\]", cells[1])
-            if m:
-                picks.add(m.group(1))
-    return picks
+            if m and m.group(1) not in codes:
+                codes.append(m.group(1))
+    return codes
+
+
+def read_picks(table: str) -> set[str]:
+    return set(pick_codes(table))
 
 
 # ---------- state ----------
@@ -445,7 +450,8 @@ async def cmd_comments(args) -> int:
     return 0
 
 
-async def cmd_capture(args) -> int:
+async def cmd_capture(args, browser=None) -> int:
+    """Capture one collection. A browser passed in is left open for the caller to reuse."""
     import httpx
     from instagram_sdk.downloader import extension_from_url, fetch_bytes, is_downloadable_media_url
     from instagram_sdk.endpoints import post as post_ep
@@ -460,22 +466,32 @@ async def cmd_capture(args) -> int:
     target = area_root / area_for(args.collection, mapping)
     target.mkdir(parents=True, exist_ok=True)
     existing = index_notes(area_root)
-    picks = read_picks(Path(args.picks).read_text(encoding="utf-8")) if args.picks else None
+    ordered = pick_codes(Path(args.picks).read_text(encoding="utf-8")) if args.picks else None
+    picks = set(ordered) if ordered is not None else None
     if picks is not None and not picks:
         print(f"no rows marked keep in {args.picks}", file=sys.stderr)
         return 2
+    no_grid = getattr(args, "no_grid", False)
+    if no_grid and picks is None:
+        print("--no-grid needs --picks", file=sys.stderr)
+        return 2
 
-    browser = await open_browser(args.handle)
+    owns_browser = browser is None
+    if owns_browser:
+        browser = await open_browser(args.handle)
     written = linked = 0
     try:
-        async with browser.page() as page:
-            col = await find_collection(page, args.handle, args.collection)
-            if not col:
-                print(f"collection not found: {args.collection}", file=sys.stderr)
-                return 2
-            await goto(page, f"https://www.instagram.com/{args.handle}/saved/{col['slug']}/{col['id']}/")
-            hrefs = await collect_links(page, POST_JS, None if picks else args.limit + len(done),
-                                        scrolls=60 if picks else 40)
+        if no_grid:
+            hrefs = [f"/p/{c}/" for c in ordered]  # a hand-made list, not a saved folder: no grid to read
+        else:
+            async with browser.page() as page:
+                col = await find_collection(page, args.handle, args.collection)
+                if not col:
+                    print(f"collection not found: {args.collection}", file=sys.stderr)
+                    return 2
+                await goto(page, f"https://www.instagram.com/{args.handle}/saved/{col['slug']}/{col['id']}/")
+                hrefs = await collect_links(page, POST_JS, None if picks else args.limit + len(done),
+                                            scrolls=60 if picks else 40)
         todo = select_todo(hrefs, done, picks, args.limit)
         print(f"{args.collection}: {len(hrefs)} links seen, {len(todo)} to capture -> {target.name}", flush=True)
 
@@ -527,7 +543,8 @@ async def cmd_capture(args) -> int:
         print(f"STOPPED: Instagram showed {e}. Progress is saved. Do not retry today.", file=sys.stderr)
         return 4
     finally:
-        await browser.shutdown()
+        if owns_browser:
+            await browser.shutdown()
     print(f"done: {written} new note(s), {linked} linked to existing notes. Run 'analyse' next.")
     return 0
 
@@ -622,6 +639,8 @@ def main(argv=None) -> int:
     cap.add_argument("--map", required=True, help="JSON file: collection name -> area folder")
     cap.add_argument("--limit", type=int, default=20)
     cap.add_argument("--picks", help="triage table; capture only rows marked keep")
+    cap.add_argument("--no-grid", action="store_true",
+                     help="the collection is not a saved folder: take the posts from the --picks keep rows")
 
     tri = sub.add_parser("triage", help="write a review table of a collection from its grid (one page visit)")
     paced(tri)

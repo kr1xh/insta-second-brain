@@ -42,6 +42,7 @@ Known limits: other people's comments are not read, and content sent by DM ("com
 - **Daily** (`"daily_total": 10` in the config): captures 10 posts in total per run, filling the listed collections in order from their remaining triage keeps (untriaged collections last). A collection whose keeps cannot be captured passes its share to the next one.
 - **Weekly** (no `daily_total`): captures up to `limit` posts from each listed collection.
 - **Burst** (`"burst": {"size": 15, "break_s": [60, 120], "daily_cap": 60}`): for a backlog. Same order as daily, but captures `size` posts, rests a random 60 to 120 s (on top of the 12 to 25 s between posts), and repeats until `daily_cap` posts are captured or no keeps are left. `analyse` runs once at the end. 60 posts take about 40 minutes. Keep the cap modest: long unbroken runs are what Instagram flags.
+- **No grid** (`capture --no-grid --picks <table>`, or `"no_grid": ["Name"]` in the config): for a list that is not a saved folder, such as reels sent by DM. The posts come from the table's keep rows, in table order, and the saved-folder grid is never opened. `cmd_capture(args, browser)` also accepts an open browser and leaves it open, so a caller can run several captures in one session.
 
 Add `"whisper_model": "base"` to any config to analyse with a smaller model on machines with little free RAM.
 
