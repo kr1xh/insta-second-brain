@@ -10,6 +10,7 @@ remaining triage keeps, untriaged ones last, and "limit" is ignored.
 Add "burst": {"size": 15, "break_s": [60, 120], "daily_cap": 60} for burst mode: the same order, in bursts
 of `size` with a random break between them, until `daily_cap` posts or nothing is left.
 Optional "whisper_model" (for example "base") is passed to analyse.
+Optional "no_grid": ["Name"] lists collections that are only a triage table, not a saved folder (capture --no-grid).
 
 Stops everything if Instagram shows a challenge or login page (exit code 4 from capture).
 Output is appended to weekly.log next to the config.
@@ -58,6 +59,8 @@ def capture_cmd(cfg: dict, name: str, limit: int) -> list[str]:
     table = triage_table(cfg["vault"], name)
     if table.exists():
         cmd += ["--picks", str(table)]
+        if name in cfg.get("no_grid", []):
+            cmd.append("--no-grid")
     return cmd
 
 
